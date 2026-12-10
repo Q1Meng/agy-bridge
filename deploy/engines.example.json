@@ -1,0 +1,28 @@
+{
+  "engines": {
+    "agy-main": {
+      "harness": "agy-acp",
+      "profileAlias": "sub-agy-1",
+      "bin": "/home/ubuntu/.local/bin/agy",
+      "geminiDir": "/home/ubuntu/.gemini",
+      "model": "gemini-4-neon-low",
+      "thoughtLevel": "medium",
+      "maxSlots": 4
+    },
+    "dsh-main": {
+      "harness": "dsh",
+      "profileAlias": "sub-dsh-workbuddy",
+      "baseUrl": "http://127.0.0.1:8080",
+      "allowRemote": false,
+      "authToken": "REPLACE_WITH_DSH_AUTH_TOKEN",
+      "mode": "decision",
+      "preset": "qq-chat-clean",
+      "provider": "workbuddy",
+      "model": "deepseek-v4.1-flash",
+      "reasoningEffort": "high",
+      "maxConcurrent": 3,
+      "timeoutMs": 180000,
+      "visionMode": "placeholder"
+    }
+  }
+}

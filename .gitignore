@@ -1,0 +1,19 @@
+# Runtime config, secrets, and state
+config.json
+*.local.json
+.env
+.env.*
+data/
+logs/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.bak-*
+*.tmp
+instances/
+engines.json
+
+# Node & OS
+node_modules/
+.DS_Store
+Thumbs.db

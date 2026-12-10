@@ -1,0 +1,161 @@
+{
+  "botId": "",
+  "ownerQQ": "",
+  "botNickname": "AGY",
+  "persona": {
+    "name": "default",
+    "dir": "./data/personas"
+  },
+  "onebot": {
+    "wsUrl": "ws://127.0.0.1:3001",
+    "httpUrl": "http://127.0.0.1:3000",
+    "wsToken": "",
+    "accessToken": "",
+    "sendDelayMs": 600
+  },
+  "admin": {
+    "host": "127.0.0.1",
+    "port": 3100,
+    "token": ""
+  },
+  "allow": {
+    "groups": [],
+    "private": [],
+    "privateFromGroupChatters": true,
+    "allowAllWhenEmpty": false
+  },
+  "deny": {
+    "groups": [],
+    "private": [],
+    "users": []
+  },
+  "proxy": {
+    "url": "http://127.0.0.1:7890"
+  },
+  "backend": {
+    "type": "agy-acp",
+    "bin": "agy",
+    "geminiDir": "",
+    "model": "gemini-4-neon-low",
+    "thoughtLevel": "medium",
+    "maxSlots": 4,
+    "idleTtlMs": 3600000,
+    "maxTurns": 30,
+    "maxContextTokens": 80000,
+    "maxCompactions": 2,
+    "maxAgeMs": 86400000,
+    "maxTranscriptBytes": 307200,
+    "transcriptSubdir": "antigravity-cli",
+    "ownerUnrestricted": true
+  },
+  "plugins": {
+    "chat-rhythm": {
+      "enabled": true,
+      "batchWindowMs": 1200,
+      "maxBatchRows": 12,
+      "replyOnMention": true,
+      "proactiveEnabled": false,
+      "proactiveProb": 0.15,
+      "closureSilenceMs": 300000,
+      "fishGuardLimit": 4,
+      "fishGuardWindowMs": 60000,
+      "maxPerMinute": 12
+    },
+    "memory": {
+      "enabled": true,
+      "maxRecallItems": 4,
+      "maxRecallChars": 600,
+      "maxL0Chars": 450,
+      "injectGroupMemory": true
+    },
+    "ops-commands": {
+      "enabled": true
+    },
+    "draw": {
+      "enabled": true,
+      "cooldownMs": 30000,
+      "denyGroups": [],
+      "globalMutex": false,
+      "image": {
+        "enabled": true,
+        "provider": "openai-http",
+        "baseUrl": "",
+        "apiKey": "",
+        "model": "gpt-image-1",
+        "socketPath": "",
+        "timeoutMs": 180000
+      },
+      "gif": {
+        "enabled": false,
+        "provider": "unix-socket",
+        "baseUrl": "",
+        "apiKey": "",
+        "model": "",
+        "socketPath": "",
+        "timeoutMs": 240000
+      }
+    },
+    "sticker": {
+      "enabled": true,
+      "cooldownMs": 15000
+    },
+    "private-persona": {
+      "enabled": true
+    },
+    "diary": {
+      "enabled": true,
+      "time": "23:30",
+      "greeting": {
+        "enabled": false,
+        "time": "08:00",
+        "targetGroups": [],
+        "messageTemplate": "早安呀，新的一天开始啦~"
+      }
+    },
+    "voice-tts": {
+      "enabled": false,
+      "provider": "openai",
+      "apiUrl": "",
+      "apiKey": "",
+      "model": "tts-1",
+      "ttsVoice": "alloy",
+      "speed": 0,
+      "responseFormat": "wav",
+      "region": "",
+      "appId": "",
+      "cluster": "",
+      "timeoutMs": 60000
+    },
+    "video-extract": {
+      "enabled": false,
+      "ytdlpBin": "/usr/local/bin/yt-dlp",
+      "cooldownMs": 20000,
+      "dedupMs": 300000,
+      "maxConcurrent": 2
+    },
+    "web-search": {
+      "enabled": true,
+      "provider": "auto",
+      "apiProvider": "deepseek",
+      "apiKey": "",
+      "apiKeyEnv": "DEEPSEEK_API_KEY",
+      "maxResults": 6,
+      "maxRoundsPerTurn": 3,
+      "timeoutMs": 15000
+    },
+    "knowledge": {
+      "enabled": true,
+      "maxChunkChars": 500,
+      "autoRecallMaxItems": 3,
+      "autoRecallMaxChars": 900,
+      "maxSearchItems": 6,
+      "embedding": {
+        "enabled": false,
+        "baseUrl": "",
+        "apiKey": "",
+        "model": "BAAI/bge-m3",
+        "allowLocal": true
+      }
+    }
+  }
+}

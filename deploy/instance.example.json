@@ -1,0 +1,28 @@
+{
+  "botId": "100000001",
+  "ownerQQ": "100000002",
+  "botNickname": "MyBot",
+  "enginesFile": "/home/ubuntu/agy-bridge/engines.json",
+  "leasesDbPath": "/home/ubuntu/agy-bridge/engine-leases.sqlite",
+  "onebot": {
+    "wsUrl": "ws://127.0.0.1:3001",
+    "httpUrl": "http://127.0.0.1:3000",
+    "wsToken": "REPLACE_WITH_WS_TOKEN",
+    "accessToken": "REPLACE_WITH_HTTP_TOKEN",
+    "sendDelayMs": 600
+  },
+  "admin": {
+    "host": "127.0.0.1",
+    "port": 3100,
+    "token": "REPLACE_WITH_ADMIN_TOKEN"
+  },
+  "backend": {
+    "type": "router"
+  },
+  "routing": {
+    "defaultEngine": "agy-main",
+    "overrides": {
+      "group:TEST_GROUP_ID": "dsh-main"
+    }
+  }
+}

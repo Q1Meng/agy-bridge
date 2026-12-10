@@ -1,0 +1,33 @@
+{
+  "name": "agy-bridge",
+  "version": "1.0.0",
+  "license": "MIT",
+  "description": "Linux-native, zero-dependency, extensible QQ <-> Antigravity ACP bridge.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Q1Meng/agy-bridge.git"
+  },
+  "homepage": "https://github.com/Q1Meng/agy-bridge#readme",
+  "keywords": [
+    "qq",
+    "onebot",
+    "onebot-v11",
+    "antigravity",
+    "acp",
+    "dsh",
+    "bridge",
+    "sqlite",
+    "fts5",
+    "nodejs"
+  ],
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "main": "./src/index.mjs",
+  "scripts": {
+    "start": "node src/index.mjs",
+    "migrate": "node scripts/migrate-from-dsh.mjs",
+    "test": "node --test test/*.test.mjs"
+  }
+}

@@ -1,0 +1,24 @@
+[Unit]
+Description=AGY QQ Bridge Instance (%i)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/home/ubuntu/agy-bridge
+Environment=NODE_ENV=production
+Environment=HOME=/home/ubuntu
+Environment=PATH=/home/ubuntu/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=AGY_BRIDGE_CONFIG=/home/ubuntu/agy-bridge/instances/%i/config.json
+Environment=AGY_BRIDGE_DATA_DIR=/home/ubuntu/agy-bridge/instances/%i/data
+ExecStart=/usr/bin/node /home/ubuntu/agy-bridge/src/index.mjs
+Restart=always
+RestartSec=5
+TimeoutStopSec=15
+KillMode=control-group
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
