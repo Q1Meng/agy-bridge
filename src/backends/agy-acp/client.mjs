@@ -549,15 +549,35 @@ export class AgyAcpBackend extends AgentBackend {
     }
     const privilege = { owner: owner === true };
     const promptBlocks = [{ type: 'text', text }];
+    const MAX_IMAGE_BYTES = 48 * 1024 * 1024;
+    const skipped = [];
+    const attachedMimes = [];
     let bytes = 0;
-    for (const { mimeType = 'image/jpeg', data } of images) {
-      if (typeof data !== 'string' || !data
-          || (bytes += data.length) > 48 * 1024 * 1024
-          || !/^image\/(png|jpeg|webp|gif)$/i.test(mimeType)
-          || !/^[A-Za-z0-9+/]+=*$/.test(data)) {
-        throw new TypeError('Invalid direct image');
+    for (const img of images) {
+      const mimeType = img?.mimeType || 'image/jpeg';
+      const data = img?.data;
+      const label = String(img?.label || img?.summary || img?.note || '图片');
+      if (typeof data !== 'string' || !data || !/^[A-Za-z0-9+/]+=*$/.test(data)
+          || !/^image\/(png|jpeg|webp|gif)$/i.test(mimeType)) {
+        skipped.push({ reason: 'invalid', label });
+        continue;
       }
+      if (bytes + data.length > MAX_IMAGE_BYTES) {
+        skipped.push({ reason: 'too_large', label });
+        continue;
+      }
+      bytes += data.length;
+      attachedMimes.push(mimeType);
       promptBlocks.push({ type: 'image', mimeType, data });
+    }
+    if (skipped.length) {
+      this.logger?.warn?.(
+        `[agy-acp] ${skipped.length} image(s) not attached for ${key}: `
+        + skipped.map((s) => `${s.reason}(${s.label})`).join(', '),
+      );
+    }
+    if (attachedMimes.length) {
+      this.logger?.info?.(`[agy-acp] Attached ${attachedMimes.length} image(s) for ${key} (${attachedMimes.join(', ')})`);
     }
 
     const timeout = privilege.owner

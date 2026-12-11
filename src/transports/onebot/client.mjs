@@ -339,6 +339,28 @@ export class OneBotTransport extends TransportAdapter {
     return this.callApi('get_login_info', {});
   }
 
+  async getMsg(messageId) {
+    const rawId = String(messageId ?? '').trim();
+    if (!rawId) return null;
+    const msgId = /^-?\d+$/.test(rawId) ? Number(rawId) : rawId;
+    const data = await this.callApi('get_msg', { message_id: msgId }, { timeoutMs: 8000 });
+    if (!data || typeof data !== 'object') return null;
+    const parsed = parseOneBotSegments(data.message ?? data.raw_message, this.selfUserId);
+    return {
+      messageId: String(data.message_id ?? rawId),
+      userId: String(data.sender?.user_id ?? data.user_id ?? ''),
+      senderName: String(data.sender?.card || data.sender?.nickname || data.user_id || ''),
+      ts: Number(data.time) ? Number(data.time) * 1000 : 0,
+      ...parsed,
+    };
+  }
+
+  async getImage(file) {
+    const f = String(file ?? '').trim();
+    if (!f) return null;
+    return this.callApi('get_image', { file: f }, { timeoutMs: 8000 });
+  }
+
   async fetchHistory(target, { count = 20 } = {}) {
     if (target.kind === 'group') {
       const data = await this.callApi('get_group_msg_history', { group_id: Number(target.id), count });

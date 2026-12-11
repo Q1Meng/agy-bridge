@@ -2,6 +2,11 @@ import crypto from 'node:crypto';
 import { parseDecision, salvagePlainReply } from './protocol.mjs';
 import { redactSensitiveText } from './security.mjs';
 import { collectConfigSecrets } from './config.mjs';
+import {
+  describeImageFailures,
+  describeImageKind,
+  materializeInboundImages,
+} from './inbound-image.mjs';
 
 /**
  * Core message orchestration pipeline:
@@ -36,6 +41,52 @@ export class MessagePipeline {
     this._pendingByChat = new Map();
     this._batchTimers = new Map();
     this._chatChains = new Map();
+    this._recentByChat = new Map(); // chatKey -> event[] (ring buffer for unmentioned/pre-sent media)
+    this._recentByMsgId = new Map(); // messageId -> event
+    this._consumedMediaIds = new Set();
+    this._lastDirectedByChatUser = new Map(); // `${chatKey}:${userId}` -> { ts }
+  }
+
+  _recordRecent(event) {
+    if (!event?.chatKey) return;
+    const now = Date.now();
+    const ttlMs = 10 * 60_000;
+    const list = (this._recentByChat.get(event.chatKey) || []).filter((e) => now - (e._seenAt || e.ts || now) < ttlMs);
+    const entry = { ...event, _seenAt: now };
+    list.push(entry);
+    if (list.length > 30) list.shift();
+    this._recentByChat.set(event.chatKey, list);
+
+    if (event.messageId) {
+      this._recentByMsgId.set(String(event.messageId), entry);
+      if (this._recentByMsgId.size > 200) {
+        const oldest = this._recentByMsgId.keys().next().value;
+        if (oldest !== undefined) this._recentByMsgId.delete(oldest);
+      }
+    }
+  }
+
+  _markMediaConsumed(messageId) {
+    if (!messageId) return;
+    this._consumedMediaIds.add(String(messageId));
+    if (this._consumedMediaIds.size > 500) {
+      const oldest = this._consumedMediaIds.values().next().value;
+      if (oldest !== undefined) this._consumedMediaIds.delete(oldest);
+    }
+  }
+
+  _hasUnconsumedSenderImage(chatKey, userId, windowMs = 180_000) {
+    const now = Date.now();
+    const list = this._recentByChat.get(chatKey) || [];
+    for (let i = list.length - 1; i >= 0; i -= 1) {
+      const m = list[i];
+      if (!m || m.isSelf) continue;
+      if (now - (m._seenAt || m.ts || now) > windowMs) break;
+      if (String(m.userId) !== String(userId)) continue;
+      if (m.messageId && this._consumedMediaIds.has(String(m.messageId))) continue;
+      if (Array.isArray(m.images) && m.images.length > 0) return true;
+    }
+    return false;
   }
 
   _enqueueChat(chatKey, fn) {
@@ -58,22 +109,45 @@ export class MessagePipeline {
     const inboundRes = await this.pluginHost.onInbound(event);
     if (inboundRes?.handled) return;
 
+    this._recordRecent(event);
+
+    // Track recent directed turns per (chatKey, userId) so a standalone sticker/GIF
+    // sent 2-25s right after `@bot` is not dropped by `undirected_group_off`.
+    let effectiveEvent = event;
+    const followUpWindowMs = Math.max(0, Number(this.getConfig()?.plugins?.['chat-rhythm']?.followUpImageWindowMs ?? 25_000));
+    const duKey = `${event.chatKey}:${event.userId}`;
+    if (event.directed && !event.isSelf) {
+      this._lastDirectedByChatUser.set(duKey, { ts: Date.now() });
+    } else if (
+      event.kind === 'group'
+      && !event.isSelf
+      && !event.directed
+      && Array.isArray(event.images)
+      && event.images.length > 0
+      && followUpWindowMs > 0
+    ) {
+      const prevDir = this._lastDirectedByChatUser.get(duKey);
+      if (prevDir && (Date.now() - prevDir.ts) <= followUpWindowMs) {
+        effectiveEvent = { ...event, directed: true, followUpImage: true };
+      }
+    }
+
     // Check slash commands (handled directly without hitting LLM).
-    const trimmed = String(event.text || '').trim();
+    const trimmed = String(effectiveEvent.text || '').trim();
     if (trimmed.startsWith('/')) {
       const [cmd, ...rest] = trimmed.split(/\s+/);
       const cmdRes = await this.pluginHost.dispatchCommand(cmd.slice(1), {
-        event,
+        event: effectiveEvent,
         args: rest,
         rawArgs: trimmed.slice(cmd.length).trim(),
-        isOwner: this.security.isOwner(event.userId),
+        isOwner: this.security.isOwner(effectiveEvent.userId),
       });
       if (cmdRes.matched) {
         if (cmdRes.reply) {
           await this.transport.sendText(
-            { kind: event.kind, id: event.targetId },
+            { kind: effectiveEvent.kind, id: effectiveEvent.targetId },
             cmdRes.reply,
-            { replyToMessageId: event.messageId },
+            { replyToMessageId: effectiveEvent.messageId },
           );
         }
         return;
@@ -86,29 +160,40 @@ export class MessagePipeline {
     const batchMs = Math.max(0, Number(rhythmCfg.batchWindowMs ?? 1200));
     const maxBatch = Math.max(1, Number(rhythmCfg.maxBatchRows ?? 12));
 
-    let list = this._pendingByChat.get(event.chatKey);
+    let list = this._pendingByChat.get(effectiveEvent.chatKey);
     if (!list) {
       list = [];
-      this._pendingByChat.set(event.chatKey, list);
+      this._pendingByChat.set(effectiveEvent.chatKey, list);
     }
-    list.push(event);
+    list.push(effectiveEvent);
     if (list.length > maxBatch) list.shift();
 
-    if (this._batchTimers.has(event.chatKey)) {
-      clearTimeout(this._batchTimers.get(event.chatKey));
+    if (this._batchTimers.has(effectiveEvent.chatKey)) {
+      clearTimeout(this._batchTimers.get(effectiveEvent.chatKey));
     }
 
     if (batchMs === 0) {
-      await this._flushChat(event.chatKey);
+      await this._flushChat(effectiveEvent.chatKey);
       return;
     }
 
+    let waitMs = batchMs;
+    if (
+      effectiveEvent.kind === 'group'
+      && effectiveEvent.directed
+      && !trimmed
+      && !(effectiveEvent.images?.length)
+      && !this._hasUnconsumedSenderImage(effectiveEvent.chatKey, effectiveEvent.userId)
+    ) {
+      waitMs = Math.max(batchMs, Number(rhythmCfg.bareMentionWaitMs ?? 4500));
+    }
+
     const timer = setTimeout(() => {
-      this._batchTimers.delete(event.chatKey);
-      this._flushChat(event.chatKey).catch((e) => this.logger?.error('Flush batch failed:', e));
-    }, batchMs);
+      this._batchTimers.delete(effectiveEvent.chatKey);
+      this._flushChat(effectiveEvent.chatKey).catch((e) => this.logger?.error('Flush batch failed:', e));
+    }, waitMs);
     timer.unref?.();
-    this._batchTimers.set(event.chatKey, timer);
+    this._batchTimers.set(effectiveEvent.chatKey, timer);
   }
 
   async _flushChat(chatKey) {
@@ -168,14 +253,112 @@ export class MessagePipeline {
       peerUids: [...new Set(rows.map((r) => String(r.userId)).filter(Boolean))],
     });
 
-    const msgLines = rows.map((r) => ({
-      eventUid: r.eventUid,
-      sender: r.senderName || r.userId,
-      userId: r.userId,
-      time: r.ts,
-      directed: Boolean(r.directed),
-      text: r.text,
-    }));
+    // Collect inbound images from: (1) batch rows, (2) replied-to messages, (3) recent unconsumed chat media.
+    const parsedImages = [];
+    const seenImgKey = new Set();
+    const batchMsgIds = new Set(rows.map((r) => String(r?.messageId || '')).filter(Boolean));
+    const addCandidateImage = (img, sourceNote = '') => {
+      if (!img || parsedImages.length >= 4) return;
+      const dedupeKey = String(img.url || img.file || (img.data ? img.data.slice(0, 32) : '') || parsedImages.length);
+      if (seenImgKey.has(dedupeKey)) return;
+      seenImgKey.add(dedupeKey);
+      parsedImages.push({ ...img, sourceNote: sourceNote || img.sourceNote || '' });
+    };
+
+    for (const r of rows) {
+      if (Array.isArray(r.images) && r.images.length) {
+        for (const img of r.images) addCandidateImage(img, '');
+        this._markMediaConsumed(r.messageId);
+      }
+    }
+
+    const resolvedReplies = new Map();
+    for (const r of rows) {
+      const rid = String(r.replyToId || '').trim();
+      if (!rid || resolvedReplies.has(rid)) continue;
+      let replied = this._recentByMsgId.get(rid) || null;
+      if (!replied && typeof this.transport?.getMsg === 'function') {
+        try {
+          replied = await this.transport.getMsg(rid);
+        } catch {
+          replied = null;
+        }
+      }
+      if (replied) {
+        resolvedReplies.set(rid, replied);
+        if (Array.isArray(replied.images) && replied.images.length) {
+          const who = replied.senderName || replied.userId || '群友';
+          for (const img of replied.images) {
+            addCandidateImage(img, `引用消息中来自 ${who}`);
+          }
+          this._markMediaConsumed(rid);
+        }
+      }
+    }
+
+    if (parsedImages.length === 0) {
+      const now = Date.now();
+      const recent = this._recentByChat.get(chatKey) || [];
+      const batchUids = new Set(nonSelfRows.map((r) => String(r.userId)));
+      for (let i = recent.length - 1; i >= 0 && parsedImages.length === 0; i -= 1) {
+        const m = recent[i];
+        if (!m || m.isSelf) continue;
+        if (m.messageId && (batchMsgIds.has(String(m.messageId)) || this._consumedMediaIds.has(String(m.messageId)))) continue;
+        if (now - (m._seenAt || m.ts || now) > 180_000) break;
+        if (!batchUids.has(String(m.userId))) continue;
+        if (Array.isArray(m.images) && m.images.length) {
+          for (const img of m.images) addCandidateImage(img, '该用户刚刚发送');
+          this._markMediaConsumed(m.messageId);
+        }
+      }
+
+      const combinedText = rows.map((r) => String(r.text || '').trim()).join(' ').trim();
+      const asksAboutMedia = !combinedText
+        || /(?:图|表情|动图|gif|截图|照片|看这个|看看这|看不[到见]|啥意思|什么意思|评价一下)/i.test(combinedText);
+      if (parsedImages.length === 0 && asksAboutMedia) {
+        for (let i = recent.length - 1; i >= 0 && parsedImages.length === 0; i -= 1) {
+          const m = recent[i];
+          if (!m || m.isSelf) continue;
+          if (m.messageId && (batchMsgIds.has(String(m.messageId)) || this._consumedMediaIds.has(String(m.messageId)))) continue;
+          if (now - (m._seenAt || m.ts || now) > 300_000) break;
+          if (Array.isArray(m.images) && m.images.length) {
+            const who = m.senderName || m.userId || '群友';
+            for (const img of m.images) addCandidateImage(img, `${who} 刚刚发送`);
+            this._markMediaConsumed(m.messageId);
+          }
+        }
+      }
+    }
+
+    const { images, failures: imageFailures } = await materializeInboundImages(parsedImages, {
+      maxImages: 4,
+      getImage: typeof this.transport?.getImage === 'function' ? (file) => this.transport.getImage(file) : null,
+      logger: this.logger,
+    });
+
+    const msgLines = rows.map((r) => {
+      const line = {
+        eventUid: r.eventUid,
+        sender: r.senderName || r.userId,
+        userId: r.userId,
+        time: r.ts,
+        directed: Boolean(r.directed),
+        text: r.text,
+      };
+      if (Array.isArray(r.images) && r.images.length) {
+        line.media = r.images.map((img) => `[${img.summary || describeImageKind(img)}]`);
+      }
+      if (r.replyToId && resolvedReplies.has(String(r.replyToId))) {
+        const rep = resolvedReplies.get(String(r.replyToId));
+        line.replyTo = {
+          messageId: String(r.replyToId),
+          sender: rep.senderName || rep.userId,
+          text: rep.text || '',
+          imageCount: Array.isArray(rep.images) ? rep.images.length : 0,
+        };
+      }
+      return line;
+    });
 
     const userPayload = redactSensitiveText(
       [
@@ -185,14 +368,20 @@ export class MessagePipeline {
       secrets,
     );
 
-    const images = [];
-    for (const r of rows) {
-      if (Array.isArray(r.images)) {
-        for (const img of r.images) {
-          if (img?.data && images.length < 4) images.push(img);
-        }
-      }
+    const mediaHeaders = [];
+    if (images.length > 0) {
+      const desc = images.map((im, idx) => {
+        const tag = im.animated ? `${im.label || '动图'}·${im.frameCount || 1}帧关键帧拼图` : (im.label || '图片');
+        return `#${idx + 1}(${tag}${im.sourceNote ? `，${im.sourceNote}` : ''})`;
+      }).join('、');
+      mediaHeaders.push(`[本轮已附带 ${images.length} 张图片/动图（按附件顺序）：${desc}。请直接看图作答，不要说看不到图。]`);
     }
+    const imageNotice = describeImageFailures(imageFailures);
+    if (imageNotice) mediaHeaders.push(imageNotice);
+
+    const effectivePayload = mediaHeaders.length
+      ? `${mediaHeaders.join('\n')}\n\n${userPayload}`
+      : userPayload;
 
     const turnId = `turn_${crypto.randomUUID()}`;
     const routeInfo = this.backend.resolveRoute?.(chatKey) || {
@@ -210,7 +399,7 @@ export class MessagePipeline {
 
     const maxSearchRounds = Math.max(1, Number(cfg?.plugins?.['web-search']?.maxRoundsPerTurn ?? 3));
     const pendingActions = [];
-    let currentText = userPayload;
+    let currentText = effectivePayload;
     let currentImages = images;
     let reply = null;
     let actions = [];
@@ -285,7 +474,6 @@ export class MessagePipeline {
           ? '已达到本轮最大工具查询次数，请立即基于以上结果给出最终 reply（不要再调用查询 action）。'
           : '请根据以上查询结果直接组织最终 reply（如仍缺关键信息可继续补充查询）。';
         currentText = `[工具查询结果 第 ${round + 1} 轮]\n${safeResults}\n\n${finalHint}`;
-        currentImages = [];
         continue;
       }
 
